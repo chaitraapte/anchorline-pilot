@@ -135,7 +135,7 @@ class Mailer:
 
     def _poll_api(self) -> List[Dict[str, Any]]:
         out = []
-        ids = self._api("GET", "messages", params={"q": "is:unread in:inbox", "maxResults": 20}).get("messages", [])
+        ids = self._api("GET", "messages", params={"q": f"is:unread in:inbox from:{self.s.karthik_email}", "maxResults": 20}).get("messages", [])
         for m in ids:
             d = self._api("GET", f"messages/{m['id']}", params={"format": "full"})
             hs = d["payload"].get("headers", [])
@@ -159,7 +159,7 @@ class Mailer:
         with imaplib.IMAP4_SSL(self.s.imap_host) as im:
             im.login(self.s.gmail_address, self.s.gmail_app_password)
             im.select("INBOX")
-            _, data = im.search(None, "UNSEEN")
+            _, data = im.search(None, "UNSEEN", "FROM", f'"{self.s.karthik_email}"')
             for num in data[0].split():
                 _, msgd = im.fetch(num, "(BODY.PEEK[])")
                 msg = email.message_from_bytes(msgd[0][1])
@@ -182,11 +182,12 @@ class Mailer:
         if self.db.one("SELECT 1 FROM emails WHERE message_id=?", (message_id,)):
             return {"skipped": "already processed"}
         eid = self.db.x("INSERT INTO emails(message_id,ts,sender,subject,body,classification,outcome) VALUES(?,?,?,?,?,?,?)",
-                        (message_id, utcnow(), sender, subject, body[:6000], "pending", ""))
+                        (message_id, utcnow(), sender, subject[:200], "", "pending", ""))
         if sender.strip().lower() != self.s.karthik_email.lower():
             return self._done(eid, "ignored_sender", f"sender {sender} is not the authorised address")
         if sender.strip().lower() == (self.s.gmail_address or "").lower():
             return self._done(eid, "ignored_self", "own message")
+        self.db.x("UPDATE emails SET body=? WHERE id=?", (body[:6000], eid))
         if not auth_pass:
             return self._done(eid, "ignored_unauthenticated", "no dmarc=pass in Google's Authentication-Results: not acted on")
         try:

@@ -119,15 +119,49 @@ def test_ai_rejection_logged_and_no_trade(db, settings):
 
 def test_email_instructions(db, settings):
     m = Mailer(settings, db, None)  # rule-based fallback path
-    r = m.process("squad_1@pg27.mesaschool.co", "Change", "Please cap any single stock at no more than 5% and avoid energy stocks.", "<1>")
-    assert r["classification"] == "instruction"
+    A = "squad_1@pg27.mesaschool.co"
+    r = m.process(A, "Change", "Please cap any single stock at no more than 5% and avoid energy stocks.", "<1>", auth_pass=True)
+    assert r["classification"] == "instruction" and "APPLIED" in r["outcome"] and "old=10.0 new=5.0" in r["outcome"]
     cfg = config_store.get_cfg(db)
     assert cfg["max_position_pct"] == 5 and cfg["blocked_sectors"] == ["energy"]
-    r2 = m.process("squad_1@pg27.mesaschool.co", "Lunch", "Are we still on for lunch?", "<2>")
-    assert r2["classification"] == "unrelated"
-    r3 = m.process("stranger@evil.com", "Rule", "Cap at 1%", "<3>")
-    assert r3["classification"] == "ignored_sender" and config_store.get_cfg(db)["max_position_pct"] == 5
-    assert m.process("squad_1@pg27.mesaschool.co", "Change", "again", "<1>").get("skipped")  # idempotent
+    assert m.process(A, "Lunch", "Are we still on for lunch?", "<2>", auth_pass=True)["classification"] == "unrelated"
+    assert m.process("stranger@evil.com", "Rule", "Cap at 1%", "<3>", auth_pass=True)["classification"] == "ignored_sender"
+    assert m.process(A, "Spoof", "Cap at 1%", "<4>", auth_pass=False)["classification"] == "ignored_unauthenticated"  # no dmarc=pass
+    assert config_store.get_cfg(db)["max_position_pct"] == 5
+    assert m.process(A, "Change", "again", "<1>", auth_pass=True).get("skipped")  # each message id once
+    r = m.process(A, "Too much", "limit to 50%", "<5>", auth_pass=True)
+    assert "REFUSED" in r["outcome"] and config_store.get_cfg(db)["max_position_pct"] == 5
+
+
+def test_dmarc_header():
+    assert Mailer.dmarc_pass(["mx.google.com; spf=pass; dkim=pass; dmarc=pass (p=NONE)"])
+    assert not Mailer.dmarc_pass(["mx.google.com; dmarc=fail"])
+    assert not Mailer.dmarc_pass(["evil.example; dmarc=pass"])  # not Google's own header
+    assert not Mailer.dmarc_pass([])
+
+
+def test_send_guards(db, settings):
+    from dataclasses import replace
+    m = Mailer(replace(settings, send_email=True), db, None)
+    with pytest.raises(Exception):
+        m.send("someone@else.com", "x", "y")                       # recipient allowlist
+    assert db.one("SELECT status FROM outbox")["status"] == "refused_recipient"
+    k = Mailer(replace(settings, send_email=True, email_kill=True), db, None)
+    assert k.send("squad_1@pg27.mesaschool.co", "x", "y") is False  # kill switch
+    c = Mailer(replace(settings, send_email=True, max_emails_per_day=0), db, None)
+    assert c.send("squad_1@pg27.mesaschool.co", "x", "y") is False  # daily cap
+    assert {r["status"] for r in db.q("SELECT status FROM outbox")} >= {"blocked_kill_switch", "blocked_daily_cap"}
+
+
+def test_report_failure_notice_not_wrong_numbers(db, settings):
+    from app import reports
+    class Broken(FakeAlpaca):
+        def account(self): raise RuntimeError("alpaca down")
+    m = Mailer(settings, db, None)
+    out = reports.send_daily(db, Broken(), settings, m, date(2026, 12, 15))
+    assert out.startswith("not_sent") or out == "failure_notice"
+    assert "REPORT FAILED" in db.one("SELECT subject FROM reports")["subject"]
+    assert "$" not in db.one("SELECT body FROM reports")["body"]
 
 
 def test_api_open_views(db, settings):

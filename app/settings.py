@@ -47,6 +47,9 @@ class Settings:
     llm_price_out: float = 0.60  # USD per 1M output tokens
     gmail_address: Optional[str] = None
     gmail_app_password: Optional[str] = None
+    dry_run: bool = True              # DRY_RUN: create Gmail drafts instead of sending
+    email_kill: bool = False          # EMAIL_KILL_SWITCH: stop all email activity
+    max_emails_per_day: int = 10
     google_client_id: Optional[str] = None
     google_client_secret: Optional[str] = None
     google_refresh_token: Optional[str] = None
@@ -94,8 +97,11 @@ class Settings:
             google_client_id=e("GOOGLE_CLIENT_ID"),
             google_client_secret=e("GOOGLE_CLIENT_SECRET"),
             google_refresh_token=e("GOOGLE_REFRESH_TOKEN"),
-            report_to=e("REPORT_TO", "squad_1@pg27.mesaschool.co"),
-            karthik_email=e("KARTHIK_EMAIL", "squad_1@pg27.mesaschool.co"),
+            report_to=e("REPORT_ADDRESS") or e("REPORT_TO", "squad_1@pg27.mesaschool.co"),
+            karthik_email=e("KARTHIK_ADDRESS") or e("KARTHIK_EMAIL", "squad_1@pg27.mesaschool.co"),
+            dry_run=_b("DRY_RUN", True),
+            email_kill=_b("EMAIL_KILL_SWITCH", False),
+            max_emails_per_day=int(_f("MAX_EMAILS_PER_DAY", 10)),
             sec_user_agent=e("SEC_USER_AGENT", cls.sec_user_agent),
             secret_key=e("SECRET_KEY", "change-me"),
             pw_karthik=e("KARTHIK_PASSWORD"),

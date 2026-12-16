@@ -26,6 +26,9 @@ On start-up the service catches up (sends today's report if the slot was missed 
 ## Email instructions
 Only mail from `KARTHIK_EMAIL` is considered. An LLM classifies it (instruction / question / unrelated) and extracts changes, but **only whitelisted settings within hard limits** are applied (`app/config_store.py`): e.g. position cap (≤10%), hold days (≤3), pause/resume, blocked/allowed sectors, blocked tickers/event types, required source kinds, stop-loss, confidence. Each change is audited (Dashboard → Conditions) and acknowledged by email. If the LLM is down, a simple rule-based parser is the fallback.
 
+## Email safety rules (enforced in code)
+Sends only to `REPORT_ADDRESS`/`KARTHIK_ADDRESS` (anything else refused) · acts on rule changes only from `KARTHIK_ADDRESS` **and** only if Google's own `Authentication-Results` says `dmarc=pass` · email/news text is data, the model only proposes whitelisted settings and code enforces limits · confirmations show old/new value and APPLIED/REFUSED, generated from the saved config · report figures come from Alpaca, session date from Alpaca's calendar, and if data is missing a failure notice (no numbers) is sent · each message ID processed once · `MAX_EMAILS_PER_DAY` cap · `EMAIL_KILL_SWITCH` · **`DRY_RUN=true` by default: Gmail drafts are created instead of sending; set `DRY_RUN=false` to go live.**
+
 ## Credentials you must obtain (env var names in `.env.example`)
 1. **Alpaca paper keys** — alpaca.markets → switch to *Paper* → API Keys → `ALPACA_API_KEY_ID`, `ALPACA_API_SECRET_KEY`.
 2. **LLM key** — OpenAI (or Anthropic) → `LLM_API_KEY` (+ `LLM_PROVIDER`, `LLM_MODEL`).

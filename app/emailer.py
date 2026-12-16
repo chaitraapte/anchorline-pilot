@@ -40,13 +40,28 @@ class Mailer:
         self.s, self.db, self.llm = s, db, llm
 
     def send(self, to: str, subject: str, text: str, html: Optional[str] = None) -> bool:
+        """Returns True only if a real email was sent. Drafts / blocked / disabled return False (status in outbox)."""
         oid = self.db.x("INSERT INTO outbox(ts,to_addr,subject,body,status) VALUES(?,?,?,?,?)", (utcnow(), to, subject, text, "pending"))
+        def st(status: str, err: str = "") -> None:
+            self.db.x("UPDATE outbox SET status=?,error=? WHERE id=?", (status, err, oid))
+        if to.strip().lower() not in {self.s.report_to.lower(), self.s.karthik_email.lower()}:
+            st("refused_recipient", "recipient not on allowlist")
+            raise MailError("refused: recipient is not REPORT_ADDRESS or KARTHIK_ADDRESS")
+        if self.s.email_kill:
+            st("blocked_kill_switch")
+            self.db.log("WARN", "email", "kill switch ON: email not sent")
+            return False
+        n = self.db.one("SELECT COUNT(*) c FROM outbox WHERE substr(ts,1,10)=? AND status IN ('sent','draft_created')", (utcnow()[:10],))["c"]
+        if n >= self.s.max_emails_per_day:
+            st("blocked_daily_cap")
+            self.db.log("ERROR", "email", f"daily send cap ({self.s.max_emails_per_day}) reached: not sent")
+            return False
         if not self.s.send_email:
-            self.db.x("UPDATE outbox SET status='not_sent_dev_mode' WHERE id=?", (oid,))
+            st("not_sent_disabled")
             self.db.log("WARN", "email", f"SEND_EMAIL disabled: stored '{subject}' in outbox only")
             return False
         if not self.s.email_ready():
-            self.db.x("UPDATE outbox SET status='error',error='email credentials missing' WHERE id=?", (oid,))
+            st("error", "email credentials missing")
             raise MailError("no Gmail credentials configured (OAuth or app password)")
         m = EmailMessage()
         if self.s.gmail_address:
@@ -58,19 +73,27 @@ class Mailer:
         last = None
         for i in range(3):
             try:
+                if self.s.dry_run:
+                    if not self.s.gmail_api():
+                        st("dry_run_no_draft_support")
+                        return False
+                    self._api("POST", "drafts", json={"message": {"raw": base64.urlsafe_b64encode(m.as_bytes()).decode()}})
+                    st("draft_created")
+                    self.db.log("INFO", "email", f"DRY_RUN: draft created '{subject[:80]}'")
+                    return False
                 if self.s.gmail_api():
                     self._api("POST", "messages/send", json={"raw": base64.urlsafe_b64encode(m.as_bytes()).decode()})
-                    self.db.x("UPDATE outbox SET status='sent' WHERE id=?", (oid,))
+                    st("sent")
                     return True
                 with smtplib.SMTP_SSL(self.s.smtp_host, self.s.smtp_port, timeout=30) as sm:
                     sm.login(self.s.gmail_address, self.s.gmail_app_password)
                     sm.send_message(m)
-                self.db.x("UPDATE outbox SET status='sent' WHERE id=?", (oid,))
+                st("sent")
                 return True
             except Exception as e:
                 last = e
                 time.sleep(3 * (i + 1))
-        self.db.x("UPDATE outbox SET status='error',error=? WHERE id=?", (str(last)[:300], oid))
+        st("error", str(last)[:300])
         raise MailError(f"SMTP send failed: {last}")
 
     # ---------- Gmail API (OAuth, no password) ----------
@@ -96,6 +119,11 @@ class Mailer:
         return r.json() if r.content else {}
 
     @staticmethod
+    def dmarc_pass(auth_results: List[str]) -> bool:
+        """True only if Google's own Authentication-Results header reports dmarc=pass."""
+        return any("mx.google.com" in v.lower() and re.search(r"dmarc=pass", v, re.I) for v in auth_results)
+
+    @staticmethod
     def _api_body(payload: Dict[str, Any]) -> str:
         if payload.get("mimeType") == "text/plain" and payload.get("body", {}).get("data"):
             return base64.urlsafe_b64decode(payload["body"]["data"] + "==").decode("utf-8", "replace")[:6000]
@@ -110,14 +138,19 @@ class Mailer:
         ids = self._api("GET", "messages", params={"q": "is:unread in:inbox", "maxResults": 20}).get("messages", [])
         for m in ids:
             d = self._api("GET", f"messages/{m['id']}", params={"format": "full"})
-            h = {x["name"].lower(): x["value"] for x in d["payload"].get("headers", [])}
+            hs = d["payload"].get("headers", [])
+            h = {x["name"].lower(): x["value"] for x in hs}
+            ar = [x["value"] for x in hs if x["name"].lower() == "authentication-results"]
             out.append(self.process(parseaddr(h.get("from", ""))[1], h.get("subject", ""), self._api_body(d["payload"]),
-                                    h.get("message-id") or f"gmail-{m['id']}"))
+                                    h.get("message-id") or f"gmail-{m['id']}", auth_pass=self.dmarc_pass(ar)))
             self._api("POST", f"messages/{m['id']}/modify", json={"removeLabelIds": ["UNREAD"]})
         return out
 
     # ---------- inbound ----------
     def poll(self) -> List[Dict[str, Any]]:
+        if self.s.email_kill:
+            self.db.log("WARN", "email", "kill switch ON: inbox not read")
+            return []
         if self.s.gmail_api():
             return self._poll_api()
         if not (self.s.gmail_address and self.s.gmail_app_password):
@@ -133,7 +166,8 @@ class Mailer:
                 mid = msg.get("Message-ID") or f"noid-{num.decode()}-{utcnow()}"
                 body = self._body(msg)
                 subj = str(make_header(decode_header(msg.get("Subject", ""))))
-                out.append(self.process(parseaddr(msg.get("From", ""))[1], subj, body, mid))
+                out.append(self.process(parseaddr(msg.get("From", ""))[1], subj, body, mid,
+                                        auth_pass=self.dmarc_pass(msg.get_all("Authentication-Results") or [])))
                 im.store(num, "+FLAGS", "\\Seen")
         return out
 
@@ -144,7 +178,7 @@ class Mailer:
                 return (part.get_payload(decode=True) or b"").decode(part.get_content_charset() or "utf-8", "replace")[:6000]
         return ""
 
-    def process(self, sender: str, subject: str, body: str, message_id: str) -> Dict[str, Any]:
+    def process(self, sender: str, subject: str, body: str, message_id: str, auth_pass: bool = False) -> Dict[str, Any]:
         if self.db.one("SELECT 1 FROM emails WHERE message_id=?", (message_id,)):
             return {"skipped": "already processed"}
         eid = self.db.x("INSERT INTO emails(message_id,ts,sender,subject,body,classification,outcome) VALUES(?,?,?,?,?,?,?)",
@@ -153,6 +187,8 @@ class Mailer:
             return self._done(eid, "ignored_sender", f"sender {sender} is not the authorised address")
         if sender.strip().lower() == (self.s.gmail_address or "").lower():
             return self._done(eid, "ignored_self", "own message")
+        if not auth_pass:
+            return self._done(eid, "ignored_unauthenticated", "no dmarc=pass in Google's Authentication-Results: not acted on")
         try:
             res = self.llm.json(CLASSIFY_SYS, f"Subject: {subject}\n\n{body[:4000]}", "email") if self.llm else self._fallback(subject + "\n" + body)
         except LLMError as e:
@@ -161,18 +197,21 @@ class Mailer:
         cat = res.get("category", "unrelated")
         if cat != "instruction":
             return self._done(eid, cat, f"not a trading instruction: {res.get('summary', '')}"[:300])
-        applied, rejected = [], []
+        before = config_store.get_cfg(self.db)
+        results = []
         for ch in res.get("changes", []):
-            ok, val = config_store.apply_change(self.db, str(ch.get("key")), str(ch.get("op", "set")), ch.get("value"),
+            key = str(ch.get("key"))
+            ok, val = config_store.apply_change(self.db, key, str(ch.get("op", "set")), ch.get("value"),
                                                 actor=f"email:{sender}", reason=res.get("summary", ""), email_id=eid)
-            (applied if ok else rejected).append(f"{ch.get('key')} -> {val}")
-        out = self._done(eid, "instruction", f"applied: {applied}; rejected: {rejected}")
-        ack = ("Anchorline pilot — instruction received.\n\nApplied from now on:\n" + ("\n".join(f" • {a}" for a in applied) or " (none)") +
-               ("\n\nCould not apply (outside permitted limits or unknown):\n" + "\n".join(f" • {r}" for r in rejected) if rejected else ""))
+            results.append((key, before.get(key), ok, val))
+        after = config_store.get_cfg(self.db)  # confirmation is generated from the SAVED config, not from model text
+        lines = [f" • {k}: old={o} new={after.get(k)} — " + ("APPLIED" if ok else f"REFUSED ({v})") for k, o, ok, v in results]
+        out = self._done(eid, "instruction", "; ".join(l.strip(" •") for l in lines) or "no changes extracted")
+        ack = "Anchorline pilot — instruction received.\n\n" + ("\n".join(lines) or " (no applicable changes found)")
         try:
-            self.send(self.s.report_to, "Re: " + subject[:150], ack)
+            self.send(self.s.karthik_email, "Re: " + subject[:150], ack)
         except MailError as e:
-            self.db.log("ERROR", "email", f"ack failed: {e}")
+            self.db.log("ERROR", "email", f"confirmation failed: {e}")
         return out
 
     def _done(self, eid: int, cls: str, outcome: str) -> Dict[str, Any]:

@@ -52,6 +52,9 @@ class Alpaca:
     def clock(self) -> Dict[str, Any]:
         return self._req("GET", f"{self.base}/v2/clock")
 
+    def calendar(self, start: str, end: str) -> List[Dict[str, Any]]:
+        return self._req("GET", f"{self.base}/v2/calendar", params={"start": start, "end": end})
+
     def asset(self, symbol: str) -> Optional[Dict[str, Any]]:
         try:
             return self._req("GET", f"{self.base}/v2/assets/{symbol}", retries=1)

@@ -1,7 +1,9 @@
 """Two-way email: SMTP send, IMAP inbox polling, classification, validated config updates, audit trail."""
 from __future__ import annotations
 
+import base64
 import email
+import httpx
 import imaplib
 import json
 import re
@@ -43,17 +45,23 @@ class Mailer:
             self.db.x("UPDATE outbox SET status='not_sent_dev_mode' WHERE id=?", (oid,))
             self.db.log("WARN", "email", f"SEND_EMAIL disabled: stored '{subject}' in outbox only")
             return False
-        if not (self.s.gmail_address and self.s.gmail_app_password):
-            self.db.x("UPDATE outbox SET status='error',error='GMAIL credentials missing' WHERE id=?", (oid,))
-            raise MailError("GMAIL_ADDRESS / GMAIL_APP_PASSWORD not set")
+        if not self.s.email_ready():
+            self.db.x("UPDATE outbox SET status='error',error='email credentials missing' WHERE id=?", (oid,))
+            raise MailError("no Gmail credentials configured (OAuth or app password)")
         m = EmailMessage()
-        m["From"], m["To"], m["Subject"] = self.s.gmail_address, to, subject
+        if self.s.gmail_address:
+            m["From"] = self.s.gmail_address
+        m["To"], m["Subject"] = to, subject
         m.set_content(text)
         if html:
             m.add_alternative(html, subtype="html")
         last = None
         for i in range(3):
             try:
+                if self.s.gmail_api():
+                    self._api("POST", "messages/send", json={"raw": base64.urlsafe_b64encode(m.as_bytes()).decode()})
+                    self.db.x("UPDATE outbox SET status='sent' WHERE id=?", (oid,))
+                    return True
                 with smtplib.SMTP_SSL(self.s.smtp_host, self.s.smtp_port, timeout=30) as sm:
                     sm.login(self.s.gmail_address, self.s.gmail_app_password)
                     sm.send_message(m)
@@ -65,10 +73,55 @@ class Mailer:
         self.db.x("UPDATE outbox SET status='error',error=? WHERE id=?", (str(last)[:300], oid))
         raise MailError(f"SMTP send failed: {last}")
 
+    # ---------- Gmail API (OAuth, no password) ----------
+    _tok = ("", 0.0)
+
+    def _token(self) -> str:
+        if self._tok[1] > time.time() + 60:
+            return self._tok[0]
+        r = httpx.post("https://oauth2.googleapis.com/token", timeout=30, data={
+            "client_id": self.s.google_client_id, "client_secret": self.s.google_client_secret,
+            "refresh_token": self.s.google_refresh_token, "grant_type": "refresh_token"})
+        if r.status_code != 200:
+            raise MailError(f"Google OAuth token refresh failed: {r.status_code} {r.text[:200]}")
+        d = r.json()
+        self._tok = (d["access_token"], time.time() + int(d.get("expires_in", 3000)))
+        return self._tok[0]
+
+    def _api(self, method: str, path: str, **kw) -> Dict[str, Any]:
+        r = httpx.request(method, "https://gmail.googleapis.com/gmail/v1/users/me/" + path, timeout=30,
+                          headers={"Authorization": "Bearer " + self._token()}, **kw)
+        if r.status_code >= 400:
+            raise MailError(f"Gmail API {method} {path}: {r.status_code} {r.text[:200]}")
+        return r.json() if r.content else {}
+
+    @staticmethod
+    def _api_body(payload: Dict[str, Any]) -> str:
+        if payload.get("mimeType") == "text/plain" and payload.get("body", {}).get("data"):
+            return base64.urlsafe_b64decode(payload["body"]["data"] + "==").decode("utf-8", "replace")[:6000]
+        for part in payload.get("parts", []) or []:
+            b = Mailer._api_body(part)
+            if b:
+                return b
+        return ""
+
+    def _poll_api(self) -> List[Dict[str, Any]]:
+        out = []
+        ids = self._api("GET", "messages", params={"q": "is:unread in:inbox", "maxResults": 20}).get("messages", [])
+        for m in ids:
+            d = self._api("GET", f"messages/{m['id']}", params={"format": "full"})
+            h = {x["name"].lower(): x["value"] for x in d["payload"].get("headers", [])}
+            out.append(self.process(parseaddr(h.get("from", ""))[1], h.get("subject", ""), self._api_body(d["payload"]),
+                                    h.get("message-id") or f"gmail-{m['id']}"))
+            self._api("POST", f"messages/{m['id']}/modify", json={"removeLabelIds": ["UNREAD"]})
+        return out
+
     # ---------- inbound ----------
     def poll(self) -> List[Dict[str, Any]]:
+        if self.s.gmail_api():
+            return self._poll_api()
         if not (self.s.gmail_address and self.s.gmail_app_password):
-            raise MailError("GMAIL_ADDRESS / GMAIL_APP_PASSWORD not set: cannot read inbox")
+            raise MailError("no Gmail credentials configured: cannot read inbox")
         out = []
         with imaplib.IMAP4_SSL(self.s.imap_host) as im:
             im.login(self.s.gmail_address, self.s.gmail_app_password)

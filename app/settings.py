@@ -47,6 +47,9 @@ class Settings:
     llm_price_out: float = 0.60  # USD per 1M output tokens
     gmail_address: Optional[str] = None
     gmail_app_password: Optional[str] = None
+    google_client_id: Optional[str] = None
+    google_client_secret: Optional[str] = None
+    google_refresh_token: Optional[str] = None
     smtp_host: str = "smtp.gmail.com"
     smtp_port: int = 465
     imap_host: str = "imap.gmail.com"
@@ -88,6 +91,9 @@ class Settings:
             llm_price_out=_f("LLM_PRICE_OUT_PER_MTOK", 0.60),
             gmail_address=e("GMAIL_ADDRESS"),
             gmail_app_password=e("GMAIL_APP_PASSWORD"),
+            google_client_id=e("GOOGLE_CLIENT_ID"),
+            google_client_secret=e("GOOGLE_CLIENT_SECRET"),
+            google_refresh_token=e("GOOGLE_REFRESH_TOKEN"),
             report_to=e("REPORT_TO", "squad_1@pg27.mesaschool.co"),
             karthik_email=e("KARTHIK_EMAIL", "squad_1@pg27.mesaschool.co"),
             sec_user_agent=e("SEC_USER_AGENT", cls.sec_user_agent),
@@ -105,6 +111,12 @@ class Settings:
         assert_paper(s.alpaca_base)
         return s
 
+    def gmail_api(self) -> bool:
+        return bool(self.google_client_id and self.google_client_secret and self.google_refresh_token)
+
+    def email_ready(self) -> bool:
+        return self.gmail_api() or bool(self.gmail_address and self.gmail_app_password)
+
     def missing(self) -> list:
         """Credentials that are not configured (reported loudly, never silently ignored)."""
         out = []
@@ -112,8 +124,8 @@ class Settings:
             out.append("ALPACA_API_KEY_ID / ALPACA_API_SECRET_KEY")
         if not self.llm_api_key:
             out.append("LLM_API_KEY")
-        if not (self.gmail_address and self.gmail_app_password):
-            out.append("GMAIL_ADDRESS / GMAIL_APP_PASSWORD")
+        if not (self.gmail_api() or (self.gmail_address and self.gmail_app_password)):
+            out.append("GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET / GOOGLE_REFRESH_TOKEN (Gmail OAuth)")
         if self.secret_key == "change-me":
             out.append("SECRET_KEY")
         return out

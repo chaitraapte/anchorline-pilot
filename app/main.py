@@ -175,7 +175,7 @@ def create_app(s: Optional[Settings] = None, engine: Optional[Engine] = None, ma
 
     # ---------- autonomous scheduler ----------
     def job_email():
-        if not (s.gmail_address and s.gmail_app_password):
+        if not s.email_ready():
             return "email not configured (no Gmail credentials): inbox not read"
         if mailer and engine:
             return engine.run("email_poll", mailer.poll)

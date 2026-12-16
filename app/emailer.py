@@ -195,6 +195,8 @@ class Mailer:
         except LLMError as e:
             self.db.log("ERROR", "email", f"LLM classification failed ({e}); using rule-based fallback")
             res = self._fallback(subject + "\n" + body)
+        if not isinstance(res, dict):
+            res = {"category": "unrelated", "summary": "unparseable model output", "changes": []}
         cat = res.get("category", "unrelated")
         if cat != "instruction":
             return self._done(eid, cat, f"not a trading instruction: {res.get('summary', '')}"[:300])

@@ -41,6 +41,8 @@ def analyze(llm: LLM, db: DB, rows: List[Dict[str, Any]], batch: int = 10) -> in
     payload = [{"id": r["id"], "headline": r["headline"], "summary": (r["summary"] or "")[:300], "source": r["source"],
                 "published": r["published_at"], "candidate_tickers": json.loads(r["tickers"])} for r in rows]
     out = llm.json(ANALYST_SYS, json.dumps(payload), "analyze")
+    if isinstance(out, list):  # model sometimes returns the bare list
+        out = {"items": out}
     done = 0
     by_id = {r["id"]: r for r in rows}
     for it in out.get("items", []):
@@ -75,6 +77,8 @@ def decide(llm: LLM, db: DB, cfg: Dict[str, Any], cands: List[Dict[str, Any]], h
                                "source_reliability": r["reliability"], "sentiment": r["sentiment"], "impact": r["impact"],
                                "event_type": r["event_type"], "analysis": r["explanation"]} for r in cands]}
     out = llm.json(DECIDER_SYS, json.dumps(payload), "decide")
+    if isinstance(out, list):
+        out = {"decisions": out}
     by_id = {r["id"]: r for r in cands}
     res = []
     for d in out.get("decisions", []):

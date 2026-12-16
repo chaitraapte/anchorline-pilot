@@ -1,0 +1,21 @@
+# Render Blueprint: one always-on web service (API + scheduler + dashboard) with a persistent disk.
+# Needs a paid "starter" instance: free instances sleep and have no disk, which would stop the autonomous scheduler.
+services:
+  - type: web
+    name: anchorline-pilot
+    runtime: docker
+    plan: starter
+    healthCheckPath: /api/health
+    disk: {name: data, mountPath: /data, sizeGB: 1}
+    envVars:
+      - {key: APP_ENV, value: production}
+      - {key: DB_PATH, value: /data/anchorline.db}
+      - {key: SECRET_KEY, generateValue: true}
+      - {key: ALPACA_API_KEY_ID, sync: false}
+      - {key: ALPACA_API_SECRET_KEY, sync: false}
+      - {key: LLM_API_KEY, sync: false}
+      - {key: LLM_PROVIDER, value: openai}
+      - {key: LLM_MODEL, value: gpt-4o-mini}
+      - {key: GMAIL_ADDRESS, sync: false}
+      - {key: GMAIL_APP_PASSWORD, sync: false}
+      - {key: SEC_USER_AGENT, sync: false}

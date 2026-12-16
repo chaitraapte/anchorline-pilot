@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Anchorline Capital — AI Trading Pilot</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4"></script>
+<style>
+:root{--bg:#f4f6f9;--card:#fff;--ink:#0f1b2d;--mut:#64748b;--line:#e2e8f0;--navy:#0b2447;--up:#0f9d58;--dn:#d93025;--acc:#1d4ed8}
+*{box-sizing:border-box}body{margin:0;font:14px/1.45 -apple-system,Segoe UI,Inter,sans-serif;background:var(--bg);color:var(--ink)}
+header{background:var(--navy);color:#fff;padding:14px 28px;display:flex;align-items:center;justify-content:space-between}
+header b{font-size:18px;letter-spacing:.3px}header small{opacity:.7;margin-left:10px}
+main{max-width:1280px;margin:22px auto;padding:0 20px}
+.grid{display:grid;gap:14px}.k{grid-template-columns:repeat(auto-fit,minmax(180px,1fr))}.two{grid-template-columns:2fr 1fr}
+@media(max-width:900px){.two{grid-template-columns:1fr}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px;margin-bottom:14px;overflow:auto}
+.kpi .l{color:var(--mut);font-size:12px;text-transform:uppercase;letter-spacing:.5px}.kpi .v{font-size:24px;font-weight:650;margin-top:4px}
+h3{margin:0 0 10px;font-size:15px}table{width:100%;border-collapse:collapse;font-size:13px}th{text-align:left;color:var(--mut);font-weight:500;border-bottom:1px solid var(--line);padding:6px 8px;white-space:nowrap}
+td{padding:7px 8px;border-bottom:1px solid #f1f5f9;vertical-align:top}.up{color:var(--up)}.dn{color:var(--dn)}.mut{color:var(--mut)}
+.tag{display:inline-block;padding:1px 8px;border-radius:99px;font-size:11px;background:#e8eefc;color:var(--acc)}.tag.r{background:#fde8e8;color:var(--dn)}.tag.g{background:#e3f6ea;color:var(--up)}
+.badge{background:#fff7e0;border:1px solid #f3d98a;color:#7a5b00;padding:6px 10px;border-radius:8px;font-size:12px;margin-bottom:14px}
+input,select,button{font:inherit;padding:9px 12px;border-radius:8px;border:1px solid var(--line)}button{background:var(--acc);color:#fff;border:0;cursor:pointer}button.s{background:#fff;color:var(--ink);border:1px solid var(--line)}
+#login{max-width:340px;margin:12vh auto}#login .card{display:grid;gap:10px}.tabs{display:flex;gap:6px;margin-bottom:14px;flex-wrap:wrap}.tabs button{background:#fff;color:var(--ink);border:1px solid var(--line)}.tabs button.on{background:var(--navy);color:#fff}
+canvas{max-height:280px}a{color:var(--acc)}pre{white-space:pre-wrap;margin:0;font-size:12px}
+</style></head><body>
+<header><div><b>ANCHORLINE CAPITAL</b><small id="who">AI-driven US equities pilot · paper trading</small></div><button class="s" id="out" style="display:none" onclick="logout()">Switch view</button></header>
+<main>
+<div id="login"><div class="card"><h3>Choose a view</h3>
+<button onclick="go('karthik')">Karthik — Investment Head</button><button onclick="go('anand')">Mr Anand — Owner</button><button onclick="go('family')">Client Family</button></div></div>
+<div id="app" style="display:none"></div>
+</main>
+<script>
+let R=location.hash.slice(1),charts={},tab='overview',D=null;
+const $=id=>document.getElementById(id),m=n=>n==null?'–':'$'+Number(n).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}),
+p=n=>n==null?'–':(n>=0?'+':'')+Number(n).toFixed(2)+'%',cls=n=>n>=0?'up':'dn',esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])),
+ts=t=>t?new Date(t).toLocaleString('en-IN',{timeZone:'Asia/Kolkata',day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'})+' IST':'';
+async function api(path,opt={}){const r=await fetch(path,{...opt,headers:{'Content-Type':'application/json'}});if(!r.ok)throw new Error((await r.json()).detail||r.status);return r.json()}
+function go(r){location.hash=r;location.reload()}
+function logout(){location.hash='';location.reload()}
+const kpi=(l,v,c='')=>`<div class="card kpi"><div class="l">${l}</div><div class="v ${c}">${v}</div></div>`;
+function chart(id,type,data,opt={}){if(charts[id])charts[id].destroy();const e=$(id);if(e)charts[id]=new Chart(e,{type,data,options:{responsive:true,plugins:{legend:{display:type==='doughnut'}},...opt}})}
+function line(id,s,k){chart(id,'line',{labels:s.map(x=>ts(x.t||x.day)),datasets:[{data:s.map(x=>x[k]),borderColor:'#1d4ed8',backgroundColor:'rgba(29,78,216,.08)',fill:true,tension:.25,pointRadius:1}]},{scales:{x:{ticks:{maxTicksLimit:6}}}})}
+const holdings=h=>`<table><tr><th>Symbol</th><th>Qty</th><th>Avg entry</th><th>Price</th><th>Value</th><th>P/L</th></tr>${h.map(x=>`<tr><td><b>${x.symbol}</b></td><td>${x.qty}</td><td>${m(x.avg_entry)}</td><td>${m(x.price)}</td><td>${m(x.value)}</td><td class="${cls(x.pl)}">${m(x.pl)} (${p(x.pl_pct)})</td></tr>`).join('')||'<tr><td colspan=6 class="mut">No open positions</td></tr>'}</table>`;
+const note=d=>`<div class="badge">Data source: ${esc(d.data_source)} — not simulated. Paper money only; nothing here is investment advice.</div>`;
+async function start(){$('login').style.display='none';$('app').style.display='block';$('out').style.display='inline-block';
+ try{if(R=='anand')return anandV();if(R=='family')return famV();karV()}catch(e){if(e)$('app').innerHTML='<div class="card dn">'+esc(e.message)+'</div>'}}
+async function anandV(){const d=await api('/api/anand');$('who').textContent='Owner dashboard · Mr Anand';
+ $('app').innerHTML=note(d)+`<div class="grid k">${kpi('Portfolio value',m(d.equity))}${kpi('Total return',p(d.pnl_pct),cls(d.pnl))}${kpi('Total P/L',m(d.pnl),cls(d.pnl))}${kpi('Today',m(d.daily_pnl)+' ('+p(d.daily_pct)+')',cls(d.daily_pnl))}${kpi('Cash',m(d.cash))}${kpi('Trades done / open',d.trades_closed+' / '+d.trades_open)}${kpi('Win rate',d.win_rate==null?'–':d.win_rate.toFixed(0)+'%')}</div>
+ <div class="card"><h3>Portfolio growth</h3><canvas id="c1"></canvas></div><div class="card"><h3>Current holdings</h3>${holdings(d.positions)}</div>
+ <div class="card"><h3>Recent trading activity</h3><table><tr><th>Ticker</th><th>Status</th><th>Opened</th><th>P/L</th></tr>${d.activity.map(a=>`<tr><td>${a.ticker}</td><td><span class="tag">${a.status}</span></td><td>${ts(a.opened)}</td><td class="${cls(a.pnl||0)}">${a.pnl==null?'':m(a.pnl)}</td></tr>`).join('')}</table></div>`;
+ line('c1',d.series,'equity')}
+async function famV(){const d=await api('/api/family');$('who').textContent='Family dashboard · '+d.family;
+ $('app').innerHTML=note(d)+`<div class="badge">${esc(d.model)}</div><div class="grid k">${kpi('Your allocated share',d.share_pct.toFixed(2)+'%')}${kpi('Current value',m(d.value))}${kpi('Starting value',m(d.start))}${kpi('Profit / loss',m(d.pnl)+' ('+p(d.pnl_pct)+')',cls(d.pnl))}${kpi('Today',m(d.daily_pnl),cls(d.daily_pnl))}</div>
+ <div class="grid two"><div class="card"><h3>Performance over time</h3><canvas id="c1"></canvas></div><div class="card"><h3>Investment allocation</h3><canvas id="c2"></canvas></div></div>
+ <div class="card"><h3>Your share of holdings</h3><table><tr><th>Holding</th><th>Portfolio weight</th><th>Your value</th><th>Your P/L</th></tr>${d.holdings.map(h=>`<tr><td><b>${h.symbol}</b></td><td>${h.weight_pct.toFixed(1)}%</td><td>${m(h.value)}</td><td class="${cls(h.pl)}">${m(h.pl)}</td></tr>`).join('')}</table></div>`;
+ line('c1',d.series,'value');chart('c2','doughnut',{labels:d.holdings.map(h=>h.symbol),datasets:[{data:d.holdings.map(h=>h.weight_pct)}]})}
+async function karV(){D=await api('/api/karthik');$('who').textContent='Investment Head · full operations view';render()}
+function render(){const d=D,tabs=['overview','trades','decisions','news','sources','costs','conditions','emails','logs'];
+ let h=note(d)+(d.missing_config.length?`<div class="badge" style="background:#fde8e8;border-color:#f5b5b5;color:#9b1c1c">Missing configuration: ${d.missing_config.join(', ')}</div>`:'')+
+ `<div class="tabs">${tabs.map(t=>`<button class="${t==tab?'on':''}" onclick="tab='${t}';render()">${t[0].toUpperCase()+t.slice(1)}</button>`).join('')}<span style="flex:1"></span>
+ <button class="s" onclick="runJob('cycle')">Run cycle now</button><button class="s" onclick="runJob('report')">Send report now</button><button class="s" onclick="runJob('email')">Check inbox</button><button class="s" onclick="start()">Refresh</button></div>`;
+ const tr=d.trades;
+ if(tab=='overview')h+=`<div class="grid k">${kpi('Portfolio value',m(d.equity))}${kpi('Starting capital',m(d.start))}${kpi('Cash',m(d.cash))}${kpi('Total P/L',m(d.pnl)+' ('+p(d.pnl_pct)+')',cls(d.pnl))}${kpi('Daily return',p(d.daily_pct),cls(d.daily_pnl))}${kpi('Completed trades',d.completed_trades+' / 20 min')}${kpi('Today system cost',m((d.costs[0]||{}).total_usd))}</div>
+  <div class="card"><h3>Equity curve (Alpaca paper account snapshots)</h3><canvas id="c1"></canvas></div><div class="card"><h3>Open positions</h3>${holdings(d.positions)}</div>`;
+ if(tab=='trades')h+=`<div class="card"><h3>Every trade, with reason and source</h3><table><tr><th>#</th><th>Ticker</th><th>Status</th><th>Qty</th><th>Entry</th><th>Exit</th><th>P/L</th><th>Deadline</th><th>Why (trigger → reasoning)</th><th>Source</th></tr>${tr.map(t=>`<tr><td>${t.id}</td><td><b>${t.ticker}</b></td><td><span class="tag ${t.status=='closed'?'g':''}">${t.status}</span></td><td>${t.qty}</td><td>${t.entry_price?m(t.entry_price):''}</td><td>${t.exit_price?m(t.exit_price):''}</td><td class="${cls(t.pnl||0)}">${t.pnl==null?'':m(t.pnl)+' ('+p(t.pnl_pct)+')'}</td><td>${t.deadline_date}</td><td><b>${esc(t.headline)}</b><br>${esc(t.rationale)}<br><span class="mut">Risk: ${esc(t.risk)}${t.exit_reason?' · Exit: '+esc(t.exit_reason):''}</span></td><td><a href="${esc(t.source_url)}" target="_blank" rel="noopener">${esc(t.source)}</a></td></tr>`).join('')}</table></div>`;
+ if(tab=='decisions')h+=`<div class="card"><h3>Decisions incl. rejected trades & reasons</h3><table><tr><th>Time</th><th>Ticker</th><th>Action</th><th>Conf</th><th>Verdict</th><th>Reason</th><th>News</th></tr>${d.decisions.map(x=>`<tr><td>${ts(x.ts)}</td><td>${x.ticker}</td><td>${x.action}</td><td>${(x.weighted_confidence||0).toFixed(2)}</td><td><span class="tag ${x.verdict=='executed'?'g':x.verdict.includes('reject')?'r':''}">${x.verdict}</span></td><td>${esc(x.reject_reason||x.rationale)}</td><td><a href="${esc(x.source_url)}" target="_blank">${esc((x.headline||'').slice(0,70))}</a></td></tr>`).join('')}</table></div>`;
+ if(tab=='news')h+=`<div class="card"><h3>News & filings ingested</h3><table><tr><th>Published</th><th>Ticker</th><th>Headline</th><th>Sent.</th><th>Impact</th><th>Reliab.</th><th>Status</th><th>AI explanation</th></tr>${d.news.map(n=>`<tr><td>${ts(n.published_at)}</td><td>${n.ticker||''}</td><td><a href="${esc(n.url)}" target="_blank" rel="noopener">${esc(n.headline)}</a><br><span class="mut">${esc(n.source)}</span></td><td>${n.sentiment||''}</td><td>${n.impact==null?'':n.impact.toFixed(2)}</td><td>${(n.reliability||0).toFixed(2)}</td><td><span class="tag">${n.status}</span></td><td>${esc(n.explanation)}</td></tr>`).join('')}</table></div>`;
+ if(tab=='sources')h+=`<div class="card"><h3>Source reliability (learned: (wins + 5×prior)/(trades + 5))</h3><canvas id="c1"></canvas><table><tr><th>Source</th><th>Kind</th><th>Prior</th><th>Score</th><th>Trades</th><th>Wins</th><th>P/L</th></tr>${d.sources.map(s=>`<tr><td>${s.name}</td><td>${s.kind}</td><td>${s.prior}</td><td><b>${s.score.toFixed(3)}</b></td><td>${s.trades}</td><td>${s.wins}</td><td class="${cls(s.pnl)}">${m(s.pnl)}</td></tr>`).join('')}</table></div>`;
+ if(tab=='costs')h+=`<div class="card"><h3>Daily operating cost</h3><table><tr><th>Day</th><th>AI (LLM)</th><th>Tokens</th><th>Hosting (configured estimate)</th><th>Total</th></tr>${d.costs.map(c=>`<tr><td>${c.day}</td><td>${m(c.llm_usd)}</td><td>${c.tokens}</td><td>${m(c.infra_usd)}</td><td><b>${m(c.total_usd)}</b></td></tr>`).join('')}</table></div>`;
+ if(tab=='conditions')h+=`<div class="card"><h3>Current trading constraints</h3><table>${Object.entries(d.config).map(([k,v])=>`<tr><td>${k}</td><td><b>${esc(JSON.stringify(v))}</b></td></tr>`).join('')}</table></div><div class="card"><h3>Configuration audit log</h3><table><tr><th>Time</th><th>Key</th><th>Old → New</th><th>By</th><th>Reason</th></tr>${d.config_audit.map(a=>`<tr><td>${ts(a.ts)}</td><td>${a.key}</td><td>${esc(a.old)} → <b>${esc(a.new)}</b></td><td>${esc(a.actor)}</td><td>${esc(a.reason)}</td></tr>`).join('')}</table></div>`;
+ if(tab=='emails')h+=`<div class="card"><h3>Inbox processing</h3><table><tr><th>Time</th><th>From</th><th>Subject</th><th>Class</th><th>Outcome</th></tr>${d.emails.map(e=>`<tr><td>${ts(e.ts)}</td><td>${esc(e.sender)}</td><td>${esc(e.subject)}</td><td><span class="tag">${e.classification}</span></td><td>${esc(e.outcome)}</td></tr>`).join('')}</table></div><div class="card"><h3>Reports & outbox</h3><table>${d.reports.map(r=>`<tr><td>${r.day}</td><td>${esc(r.subject)}</td><td>${r.status}</td></tr>`).join('')}${d.outbox.map(o=>`<tr><td>${ts(o.ts)}</td><td>${esc(o.subject)}</td><td>${o.status} ${esc(o.error||'')}</td></tr>`).join('')}</table></div>`;
+ if(tab=='logs')h+=`<div class="card"><h3>Scheduled runs</h3><table><tr><th>Job</th><th>Started</th><th>Status</th><th>Detail</th></tr>${d.runs.map(r=>`<tr><td>${r.job}</td><td>${ts(r.started_at)}</td><td>${r.status}</td><td><pre>${esc(r.detail)}</pre></td></tr>`).join('')}</table></div><div class="card"><h3>System log</h3><table>${d.logs.map(l=>`<tr><td>${ts(l.ts)}</td><td class="${l.level=='ERROR'?'dn':''}">${l.level}</td><td>${l.module}</td><td>${esc(l.msg)}</td></tr>`).join('')}</table></div>`;
+ $('app').innerHTML=h;
+ if(tab=='overview')line('c1',d.series,'equity');
+ if(tab=='sources')chart('c1','bar',{labels:d.sources.map(s=>s.name),datasets:[{data:d.sources.map(s=>s.score),backgroundColor:'#1d4ed8'}]},{scales:{y:{min:0,max:1}}})}
+async function runJob(j){await api('/api/karthik/run',{method:'POST',body:JSON.stringify({job:j})});alert(j+' started — refresh in ~30s')}
+if(['karthik','anand','family'].includes(R))start()
+</script></body></html>

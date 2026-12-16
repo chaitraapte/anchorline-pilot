@@ -147,8 +147,27 @@ def create_app(s: Optional[Settings] = None, engine: Optional[Engine] = None, ma
                 "email": lambda: engine.run("manual_email", mailer.poll)}
         if b.job not in jobs:
             raise HTTPException(400, "job must be one of " + ",".join(jobs))
-        threading.Thread(target=jobs[b.job], daemon=True).start()
-        return {"started": b.job}
+        return {"job": b.job, "result": jobs[b.job]()}
+
+    def _cron_jobs():
+        return {"cycle": engine.cycle,
+                "email": job_email,
+                "report": job_report}
+
+    @app.api_route("/api/cron/{job}", methods=["GET", "POST"])
+    def cron(job: str, authorization: str = Header(default="")):
+        """Called by the external timer (GitHub Actions) because Vercel functions cannot run a background scheduler."""
+        secret = os.environ.get("CRON_SECRET")
+        if not secret:
+            raise HTTPException(503, "CRON_SECRET not configured")
+        if not hmac.compare_digest(authorization, "Bearer " + secret):
+            raise HTTPException(401, "bad cron token")
+        if not engine:
+            raise HTTPException(503, "engine not configured: " + "; ".join(s.missing()))
+        jobs = _cron_jobs()
+        if job not in jobs:
+            raise HTTPException(400, "job must be one of " + ",".join(jobs))
+        return {"job": job, "result": jobs[job]()}
 
     @app.get("/")
     def index():
@@ -156,11 +175,13 @@ def create_app(s: Optional[Settings] = None, engine: Optional[Engine] = None, ma
 
     # ---------- autonomous scheduler ----------
     def job_email():
+        if not (s.gmail_address and s.gmail_app_password):
+            return "email not configured (no Gmail credentials): inbox not read"
         if mailer and engine:
-            engine.run("email_poll", mailer.poll)
+            return engine.run("email_poll", mailer.poll)
 
     def job_report():
-        engine.run("daily_report", lambda: reports.send_daily(db, engine.alp, s, mailer, now_et().date()))
+        return engine.run("daily_report", lambda: reports.send_daily(db, engine.alp, s, mailer, now_et().date()))
 
     if (s.scheduler_enabled if start_scheduler is None else start_scheduler) and engine:
         sc = BackgroundScheduler(timezone=ET, job_defaults={"coalesce": True, "max_instances": 1, "misfire_grace_time": 3600})

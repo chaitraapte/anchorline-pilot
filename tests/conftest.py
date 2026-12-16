@@ -65,9 +65,18 @@ def item(tk="AAPL", n=1, hours_ago=1):
             "source": "benzinga", "kind": "news", "url": f"https://example.org/{tk}/{n}", "tickers": [tk]}
 
 
+TABLES = "news,decisions,trades,sources,config,config_audit,runs,logs,emails,outbox,costs,equity,reports,kv"
+
+
+def _clean(d):
+    if d.url:  # running against Postgres: start every test from empty tables
+        d.x("TRUNCATE " + TABLES + " RESTART IDENTITY")
+    return d
+
+
 @pytest.fixture
 def db(tmp_path):
-    return DB(str(tmp_path / "t.db"))
+    return _clean(DB(str(tmp_path / "t.db")))
 
 
 @pytest.fixture

@@ -1,0 +1,22 @@
+# Free external timer: Vercel functions cannot run background schedulers, so this calls the system's cron endpoints.
+name: timer
+on:
+  schedule:
+    - cron: "*/15 13-21 * * 1-5"   # every 15 min, 08:00-16:59 US Eastern (winter): research, trade, exits, inbox
+    - cron: "30 13 * * 1-5"        # 08:30 ET (= 19:00 IST): daily report
+    - cron: "15 14 * * 1-5"        # retry if the report slot was missed (the endpoint is idempotent per day)
+  workflow_dispatch:
+jobs:
+  tick:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: call system
+        env:
+          URL: ${{ secrets.APP_URL }}
+          TOKEN: ${{ secrets.CRON_SECRET }}
+          SCHED: ${{ github.event.schedule }}
+        run: |
+          call() { curl -sS --max-time 290 --retry 2 --retry-delay 5 -H "Authorization: Bearer $TOKEN" "$URL/api/cron/$1"; echo; }
+          if [ "$SCHED" = "30 13 * * 1-5" ] || [ "$SCHED" = "15 14 * * 1-5" ]; then call report
+          else call cycle; call email; fi

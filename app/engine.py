@@ -12,7 +12,7 @@ from typing import Any, Callable, Dict, List, Optional
 from . import agents, learning, news, risk
 from .calendar import ET, add_trading_days, now_et
 from .config_store import get_cfg
-from .db import DB, utcnow
+from .db import DB, INTEGRITY, utcnow
 from .settings import Settings
 
 _LOCK = threading.Lock()
@@ -48,7 +48,7 @@ class Engine:
 
     def snapshot(self) -> Dict[str, Any]:
         a = self.alp.account()
-        self.db.x("INSERT OR REPLACE INTO equity(ts,day,equity,cash,last_equity) VALUES(?,?,?,?,?)",
+        self.db.x("INSERT INTO equity(ts,day,equity,cash,last_equity) VALUES(?,?,?,?,?) ON CONFLICT(ts) DO UPDATE SET equity=excluded.equity,cash=excluded.cash,last_equity=excluded.last_equity",
                   (utcnow(), self.today().isoformat(), float(a["equity"]), float(a["cash"]), float(a.get("last_equity") or a["equity"])))
         return a
 
@@ -70,7 +70,7 @@ class Engine:
                 summary["skipped"] = "market closed"
                 return summary
         summary["news"] = news.ingest(db, self.alp, self.s, cfg, self.http, self.extra)
-        rows = db.q("SELECT * FROM news WHERE status='new' ORDER BY (source_kind!='news') DESC, published_at DESC LIMIT 30")
+        rows = db.q("SELECT * FROM news WHERE status='new' ORDER BY (source_kind!='news') DESC, published_at DESC LIMIT 20")
         summary["analyzed"] = agents.analyze(self.llm, db, rows)
         self._exits(cfg, clock)
         if is_open:
@@ -160,7 +160,7 @@ class Engine:
                        "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                        (tk, did, n["id"], n["source"], n["url"], n["headline"], d["rationale"], d["risk"], qty, qty * price, cid,
                         utcnow(), self.today().isoformat(), deadline, "pending_entry"))
-        except sqlite3.IntegrityError:
+        except INTEGRITY:
             return ["duplicate client order id"]
         try:
             o = self.alp.submit_order(tk, qty, "buy", cid)

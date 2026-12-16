@@ -52,7 +52,7 @@ def test_learning_scores_persist(db):
     s = db.one("SELECT * FROM sources")
     assert s["score"] < 0.55 and s["trades"] == 3 and s["wins"] == 0
     from app.db import DB
-    assert DB(db.path).one("SELECT score FROM sources")["score"] == s["score"]  # survives restart
+    assert DB(db.path, db.url).one("SELECT score FROM sources")["score"] == s["score"]  # survives restart
 
 
 def test_config_validation_and_audit(db):
